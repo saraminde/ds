@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#121826">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="소울실버">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>포켓몬 소울실버 플레이어</title>
+<style>
+  :root{--bg:#121826;--fg:#eef2f7;--accent:#d4af37;--card:#1c2538}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif;overflow:hidden;overscroll-behavior:none;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+  #game{position:fixed;inset:0;width:100%;height:100%}
+  #home{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));text-align:center;z-index:50;background:var(--bg)}
+  #home img{width:96px;height:96px;border-radius:22px}
+  h1{font-size:22px;margin:4px 0 0}
+  p{margin:0;opacity:.75;font-size:14px;line-height:1.5;max-width:320px}
+  .btn{display:block;width:min(320px,100%);padding:16px;border:0;border-radius:14px;font-size:17px;font-weight:600;color:#10151f;background:var(--accent);cursor:pointer}
+  .btn.sub{background:var(--card);color:var(--fg);font-weight:500;font-size:15px;padding:13px}
+  #status{min-height:20px;font-size:13px;opacity:.8}
+  #file{display:none}
+  .row{display:flex;flex-direction:column;gap:10px;width:100%;align-items:center}
+</style>
+</head>
+<body>
+<div id="home">
+  <img src="icon-192.png" alt="">
+  <h1>포켓몬 소울실버</h1>
+  <p id="desc"></p>
+  <div class="row">
+    <button class="btn" id="play" style="display:none">▶ 플레이</button>
+    <button class="btn" id="pick">ROM 파일 선택</button>
+    <button class="btn sub" id="change" style="display:none">다른 ROM 선택</button>
+    <button class="btn sub" id="core"></button>
+  </div>
+  <div id="status"></div>
+</div>
+<div id="game"></div>
+<input type="file" id="file">
+
+<script>
+const $ = id => document.getElementById(id);
+const DB='ss-player', STORE='rom';
+const idb = () => new Promise((res,rej)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore(STORE);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const idbGet = async k => { const db=await idb(); return new Promise((res,rej)=>{const q=db.transaction(STORE).objectStore(STORE).get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)}) };
+const idbPut = async (k,v) => { const db=await idb(); return new Promise((res,rej)=>{const t=db.transaction(STORE,'readwrite');t.objectStore(STORE).put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)}) };
+
+let core = 'desmume';
+try { core = localStorage.getItem('ss-core') || 'desmume'; } catch(e){}
+const coreLabel = () => $('core').textContent = '코어: ' + (core==='desmume'?'DeSmuME (빠름)':'melonDS (정확)') + ' · 탭해서 변경';
+$('core').onclick = () => { core = core==='desmume'?'melonds':'desmume'; try{localStorage.setItem('ss-core',core)}catch(e){}; coreLabel(); };
+
+let rom = null;
+function showHome(hasRom){
+  $('play').style.display = hasRom ? '' : 'none';
+  $('change').style.display = hasRom ? '' : 'none';
+  $('pick').style.display = hasRom ? 'none' : '';
+  coreLabel();
+  $('desc').textContent = hasRom
+    ? 'ROM이 이 기기에 저장되어 있어요. 플레이를 눌러 시작하세요.'
+    : '처음 한 번만 폰에 있는 ROM(.nds) 파일을 선택해 주세요. 이 기기의 브라우저에만 저장되고 어디로도 업로드되지 않아요.';
+}
+async function init(){
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch(e){}
+  try { rom = await idbGet('rom'); } catch(e){ rom = null; }
+  showHome(!!rom);
+}
+async function onFile(f){
+  if(!f) return;
+  $('status').textContent = '저장 중…';
+  rom = { blob: f, name: 'pokemon-soulsilver' };   // 세이브 키 고정: ROM 파일명이 바뀌어도 세이브 유지
+  try { await idbPut('rom', rom); $('status').textContent = ''; }
+  catch(e){ $('status').textContent = '저장 공간 부족: 이번 접속에서만 사용할 수 있어요.'; }
+  showHome(true);
+}
+$('pick').onclick = $('change').onclick = () => { $('file').value=''; $('file').click(); };
+$('file').onchange = e => onFile(e.target.files[0]);
+
+function start(){
+  if(!rom) return;
+  $('home').style.display = 'none';
+  window.EJS_player = '#game';
+  window.EJS_core = core;
+  window.EJS_gameUrl = URL.createObjectURL(rom.blob);
+  window.EJS_gameName = rom.name;
+  window.EJS_pathtodata = 'emulator/data/';
+  window.EJS_startOnLoaded = true;
+  window.EJS_language = 'ko-KO';
+  window.EJS_threads = false;
+  window.EJS_Buttons = { netplay: false };
+  const s = document.createElement('script');
+  s.src = 'emulator/data/loader.js';
+  document.body.appendChild(s);
+}
+$('play').onclick = start;
+init();
+</script>
+</body>
+</html>
